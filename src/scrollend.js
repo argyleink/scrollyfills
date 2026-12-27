@@ -1,23 +1,19 @@
 const supported = typeof window == 'undefined' ? true : "onscrollend" in window;
 
 if (!supported) {
-  const pointers = new Set();
-
   // Track if any pointer is active
-  document.addEventListener('touchstart', e => {
-    for (let touch of e.changedTouches) 
-      pointers.add(touch.identifier)
-  }, {passive: true});
+  let touches = 0;
+  const countTouches = e => { touches = e.touches.length };
 
-  document.addEventListener('touchend', e => {
-    for (let touch of e.changedTouches)
-      pointers.delete(touch.identifier)
-  }, {passive: true});
-
-  document.addEventListener('touchcancel', e => {
-    for (let touch of e.changedTouches)
-      pointers.delete(touch.identifier)
-  }, {passive: true});
+  // Capture, so pages that stop propagation don't hide touches from us
+  window.addEventListener('touchstart', e => {
+    countTouches(e);
+    // A touch ends on the node it started on, even if that node was removed.
+    // composedPath, as e.target is only the host for touches in a shadow root.
+    const [target] = e.composedPath();
+    target.addEventListener('touchend', countTouches, {passive: true});
+    target.addEventListener('touchcancel', countTouches, {passive: true});
+  }, {capture: true, passive: true});
 
   // Map of scroll-observed elements.
   let observed = new WeakMap();
@@ -48,7 +44,7 @@ if (!supported) {
         scrollListener: (evt) => {
           clearTimeout(timeout);
           timeout = setTimeout(() => {
-            if (pointers.size) {
+            if (touches) {
               // if pointer(s) are down, wait longer
               setTimeout(data.scrollListener, 100)
             }
