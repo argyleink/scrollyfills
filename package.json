@@ -8,9 +8,16 @@
   "type": "module",
   "source": "src/index.js",
   "exports": {
-    "require": "./dist/scrollyfills.cjs",
-    "default": "./dist/scrollyfills.modern.js"
+    "require": {
+      "types": "./types/index.d.cts",
+      "default": "./dist/scrollyfills.cjs"
+    },
+    "default": {
+      "types": "./types/index.d.ts",
+      "default": "./dist/scrollyfills.modern.js"
+    }
   },
+  "types": "./types/index.d.ts",
   "main": "./dist/scrollyfills.cjs", 
   "module": "./dist/scrollyfills.module.js",
   "unpkg": "./dist/scrollyfills.umd.js",
