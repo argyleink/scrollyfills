@@ -15,8 +15,33 @@ if (!supported) {
     target.addEventListener('touchcancel', countTouches, {passive: true});
   }, {capture: true, passive: true});
 
-  // Map of scroll-observed elements.
+  // How many scroll and scrollend listeners each node has, as [bubble, capture].
   let observed = new WeakMap();
+
+  // The pending scrollend of each scroller.
+  let timeouts = new WeakMap();
+
+  // Every observed node shares this listener and each scroller has one timeout,
+  // so a scroll that several nodes hear still ends in a single scrollend.
+  function onScroll({target}) {
+    // Scripts can dispatch scroll on window. Count that as a document scroll.
+    if (target === window)
+      target = document;
+    clearTimeout(timeouts.get(target));
+    timeouts.set(target, setTimeout(() => {
+      if (touches) {
+        // if pointer(s) are down, wait longer
+        setTimeout(onScroll, 100, {target});
+      }
+      else {
+        // Like scroll, scrollend bubbles from the document but not from elements.
+        target.dispatchEvent(new Event('scrollend', {bubbles: target === document}));
+      }
+    }, 100));
+  }
+
+  const isCapture = options =>
+    !!(options && typeof options == 'object' ? options.capture : options);
 
   // Forward and observe calls to a native method.
   function observe(proto, method, handler) {
@@ -25,64 +50,41 @@ if (!supported) {
       let args = Array.prototype.slice.apply(arguments, [0]);
       native.apply(this, args);
       args.unshift(native);
-      handler.apply(this, args);
+      // this is undefined when window.addEventListener is called without "window."
+      handler.apply(this || window, args);
     }
   }
   
   function onAddListener(originalFn, type, handler, options) {
     // Polyfill scrollend event on any element for which the developer listens
     // to 'scrollend' explicitly or 'scroll' (so that adding a scrollend listener
-    // from within a scroll listener works).
+    // from within a scroll listener works). A capture listener also hears the
+    // scrollers inside its node, so watch those with a capture listener too.
     if (type != 'scroll' && type != 'scrollend')
       return;
 
-    let scrollport = this;
-    let data = observed.get(scrollport);
-    if (data === undefined) {
-      let timeout = 0;
-      data = {
-        scrollListener: (evt) => {
-          clearTimeout(timeout);
-          timeout = setTimeout(() => {
-            if (touches) {
-              // if pointer(s) are down, wait longer
-              setTimeout(data.scrollListener, 100)
-            }
-            else {
-              // dispatch
-              if (scrollport) {
-                scrollport.dispatchEvent(new Event('scrollend'));
-              }
-              timeout = 0;
-            }
-          }, 100);
-        },
-        listeners: 0, // Count of number of listeners.
-      };
-      originalFn.apply(scrollport, ['scroll', data.scrollListener, {passive: true}]);
-      observed.set(scrollport, data);
-    }
-    data.listeners++;
+    let capture = isCapture(options);
+    let listeners = observed.get(this) || [0, 0];
+    observed.set(this, listeners);
+    if (!listeners[+capture]++)
+      originalFn.apply(this, ['scroll', onScroll, {capture, passive: true}]);
   }
 
-  function onRemoveListener(originalFn, type, handler) {
+  function onRemoveListener(originalFn, type, handler, options) {
     if (type != 'scroll' && type != 'scrollend')
       return;
-    let scrollport = this;
-    let data = observed.get(scrollport);
+
+    let capture = isCapture(options);
+    let listeners = observed.get(this);
 
     // Mismatched addEventListener / removeEventListener
     // TODO: Should we explicitly track added listeners to prevent this?
-    if (data === undefined)
+    if (!listeners || !listeners[+capture])
       return;
 
-    // If there are still listeners, nothing more to do.
-    if (--data.listeners > 0)
-      return;
-
-    // Otherwise, remove the added listeners.
-    originalFn.apply(scrollport, ['scroll', data.scrollListener]);
-    observed.delete(scrollport);
+    // Once the last listener is gone, remove ours.
+    if (!--listeners[+capture])
+      originalFn.apply(this, ['scroll', onScroll, capture]);
   }
 
   observe(Element.prototype, 'addEventListener', onAddListener);
